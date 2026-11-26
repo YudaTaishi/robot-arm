@@ -32,6 +32,9 @@ N_SAMPLES = 30
 SERIAL_PORT = "/dev/ttyAMA0"
 BAUD = 115200
 OUT_FILE = "hand_eye.json"
+SETTLE_TIME_S = 4.0     # サーボ固定後、アームのたわみ・揺れが収まるまで待つ時間 [秒]
+MAX_DRIFT_MM = 1.0      # 記録の前後でロボット位置がこれ以上動いたら、その姿勢は破棄する [mm]
+MAX_DRIFT_DEG = 0.5     # 同じく角度 [度]
 # get_coords の rx,ry,rz のオイラー角の解釈。公式資料で順序を確認できなかったため、候補を全部試して
 # ばらつきが最小になるものを採用する。
 EULER_CANDIDATES = ["xyz", "XYZ", "zyx", "ZYX"]
@@ -199,12 +202,21 @@ def main():
             mc.focus_all_servos()
         except Exception:
             pass
-        time.sleep(1.5)  # 動きが止まるのを待つ
+        print(f"  サーボを固定しました。{SETTLE_TIME_S:.1f}秒待ちます(アームから手を離してください)")
+        time.sleep(SETTLE_TIME_S)  # たわみ・揺れが収まるのを待つ
 
         coords = read_coords(mc)
         pose = sample_marker_pose()
-        if coords is None or pose is None:
+        coords_after = read_coords(mc)
+        if coords is None or coords_after is None or pose is None:
             print("記録に失敗しました(ロボット座標かマーカー受信を確認)。やり直してください")
+            continue
+        # 記録中にアームが動いていないかを確認 (角度は ±180 の折り返しを考慮)
+        drift_mm = float(np.linalg.norm(coords_after[:3] - coords[:3]))
+        drift_deg = float(np.abs((coords_after[3:] - coords[3:] + 180.0) % 360.0 - 180.0).max())
+        if drift_mm > MAX_DRIFT_MM or drift_deg > MAX_DRIFT_DEG:
+            print(f"  記録中にアームが動いていました(位置 {drift_mm:.2f} mm / 角度 {drift_deg:.2f} 度)。"
+                  "破棄しました。SETTLE_TIME_S を長くするか、やり直してください")
             continue
         R_cm, t_cm = pose
         samples.append((coords, R_cm, t_cm))

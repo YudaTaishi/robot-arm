@@ -28,6 +28,9 @@ N_SAMPLES = 20
 SERIAL_PORT = "/dev/ttyAMA0"
 BAUD = 115200
 HAND_EYE_FILE = "hand_eye.json"
+SETTLE_TIME_S = 3.0     # Enter後、アームのたわみ・揺れが収まるまで待つ時間 [秒]
+MAX_DRIFT_MM = 1.0      # 計測中にロボット位置がこれ以上動いたら中止する [mm]
+MAX_DRIFT_DEG = 0.5     # 同じく角度 [度]
 
 CHECK_ONLY = True          # True: 表示のみ(動かさない) / False: 確認後に移動する
 
@@ -135,10 +138,19 @@ def main():
     time.sleep(0.5)
 
     input("ロボットを停止させ、マーカーがカメラに映る姿勢にして Enter > ")
+    print(f"{SETTLE_TIME_S:.1f}秒待ちます(アームに触れないでください)")
+    time.sleep(SETTLE_TIME_S)
     coords = read_coords(mc)
     pose = sample_marker_pose()
-    if coords is None or pose is None:
+    coords_after = read_coords(mc)
+    if coords is None or coords_after is None or pose is None:
         print("ロボット座標またはマーカー姿勢を取得できませんでした")
+        return
+    drift_mm = float(np.linalg.norm(coords_after[:3] - coords[:3]))
+    drift_deg = float(np.abs((coords_after[3:] - coords[3:] + 180.0) % 360.0 - 180.0).max())
+    if drift_mm > MAX_DRIFT_MM or drift_deg > MAX_DRIFT_DEG:
+        print(f"計測中にアームが動いていました(位置 {drift_mm:.2f} mm / 角度 {drift_deg:.2f} 度)。"
+              "SETTLE_TIME_S を長くして、もう一度実行してください")
         return
     R_cm, t_cm = pose
 
