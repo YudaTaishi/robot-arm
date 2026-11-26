@@ -20,7 +20,6 @@ import time
 import cv2
 import numpy as np
 from pymycobot import MyCobot320
-from scipy.spatial.transform import Rotation as Rot
 
 # ===== 設定 =====
 UDP_PORT = 5005
@@ -41,6 +40,25 @@ APPROACH_HEIGHT = 60.0     # 目標の上で一度止まる高さ [mm]
 SPEED = 20                 # 0-100。最初は低速で
 LIMITS = {"x": (100, 300), "y": (-200, 200), "z": (100, 350)}  # ベース座標の安全範囲 [mm]。実機に合わせて調整
 # =================
+
+
+def _rot_axis(axis, deg):
+    a = np.radians(deg)
+    c, s = np.cos(a), np.sin(a)
+    if axis == "x":
+        return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
+    if axis == "y":
+        return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
+    return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+
+
+def euler_to_matrix(order, angles_deg):
+    """オイラー角(度) -> 回転行列 (scipy不要)。小文字=固定軸まわり(extrinsic) / 大文字=回転後の軸まわり(intrinsic)"""
+    Rs = [_rot_axis(ax, ang) for ax, ang in zip(order.lower(), angles_deg)]
+    if order.islower():
+        return Rs[2] @ Rs[1] @ Rs[0]
+    return Rs[0] @ Rs[1] @ Rs[2]
+
 
 latest = {"count": 0, "rvec": None, "tvec": None}
 
@@ -124,7 +142,7 @@ def main():
         return
     R_cm, t_cm = pose
 
-    T_bf = make_T(Rot.from_euler(order, coords[3:], degrees=True).as_matrix(), coords[:3])
+    T_bf = make_T(euler_to_matrix(order, coords[3:]), coords[:3])
     T_bm = T_bf @ T_fc @ make_T(R_cm, t_cm)
     marker_base = T_bm[:3, 3]
     print(f"現在のロボット座標      : {np.round(coords, 1)}")

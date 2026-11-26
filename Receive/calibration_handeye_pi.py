@@ -3,7 +3,7 @@ Raspberry Pi側: eye-in-hand ハンドアイ・キャリブレーション
 カメラ(ハンドに固定)とハンド(フランジ)の位置関係 T_flange_cam を求めて hand_eye.json に保存する。
 
 事前準備:
-    pip install numpy scipy opencv-python pymycobot
+    pip install numpy 'opencv-python<5' pymycobot
     Windows側で sender_windows_handeye.py を起動しておく。
 
 手順:
@@ -24,7 +24,6 @@ import time
 import cv2
 import numpy as np
 from pymycobot import MyCobot320
-from scipy.spatial.transform import Rotation as Rot
 
 # ===== 設定 =====
 UDP_PORT = 5005
@@ -42,6 +41,25 @@ METHODS = {
     "DANIILIDIS": cv2.CALIB_HAND_EYE_DANIILIDIS,
 }
 # =================
+
+
+def _rot_axis(axis, deg):
+    a = np.radians(deg)
+    c, s = np.cos(a), np.sin(a)
+    if axis == "x":
+        return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
+    if axis == "y":
+        return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
+    return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+
+
+def euler_to_matrix(order, angles_deg):
+    """オイラー角(度) -> 回転行列 (scipy不要)。小文字=固定軸まわり(extrinsic) / 大文字=回転後の軸まわり(intrinsic)"""
+    Rs = [_rot_axis(ax, ang) for ax, ang in zip(order.lower(), angles_deg)]
+    if order.islower():
+        return Rs[2] @ Rs[1] @ Rs[0]
+    return Rs[0] @ Rs[1] @ Rs[2]
+
 
 latest = {"count": 0, "rvec": None, "tvec": None}
 
@@ -107,7 +125,7 @@ def solve(samples, euler_order, method):
     """samples: [(coords6, R_cm, t_cm)]  ->  (T_flange_cam, 位置ばらつき情報)"""
     R_g2b, t_g2b, R_t2c, t_t2c = [], [], [], []
     for coords, R_cm, t_cm in samples:
-        R_g2b.append(Rot.from_euler(euler_order, coords[3:], degrees=True).as_matrix())
+        R_g2b.append(euler_to_matrix(euler_order, coords[3:]))
         t_g2b.append(coords[:3].reshape(3, 1))
         R_t2c.append(R_cm)
         t_t2c.append(t_cm.reshape(3, 1))
@@ -117,7 +135,7 @@ def solve(samples, euler_order, method):
     # 検証: どの姿勢でも、マーカーのベース座標は同じになるはず
     P = []
     for coords, R_cm, t_cm in samples:
-        T_bf = make_T(Rot.from_euler(euler_order, coords[3:], degrees=True).as_matrix(), coords[:3])
+        T_bf = make_T(euler_to_matrix(euler_order, coords[3:]), coords[:3])
         P.append((T_bf @ T_fc @ make_T(R_cm, t_cm))[:3, 3])
     P = np.array(P)
     dev = np.linalg.norm(P - P.mean(axis=0), axis=1)
